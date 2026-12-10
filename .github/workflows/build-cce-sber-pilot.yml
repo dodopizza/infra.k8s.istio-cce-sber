@@ -48,7 +48,7 @@ jobs:
           docker buildx build --platform linux/amd64 --load \
             --build-arg SOURCE_REVISION="$GITHUB_SHA" \
             -f pilot/docker/cce-sber/Dockerfile -t "istio-pilot:$VERSION" "$context"
-          docker run --rm "istio-pilot:$VERSION" version --remote=false | grep -F "$VERSION"
+          docker run --rm "istio-pilot:$VERSION" version | grep -F "$VERSION"
       - name: Publish the tested image with an immutable tag
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
