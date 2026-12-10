@@ -1,0 +1,71 @@
+name: Build CCE-Sber Istio pilot
+
+on:
+  pull_request:
+    branches: [cce-sber-1.29.10]
+    paths:
+      - pilot/**
+      - pkg/**
+      - go.mod
+      - go.sum
+      - .github/workflows/build-cce-sber-pilot.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to YCR under a new tag
+        type: boolean
+        default: false
+      version:
+        description: Pilot image version
+        type: string
+        default: 1.29.10-cce-sber-krt.1
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: cr.yandex/crpv7tk7maoqsq3usck3/istio/pilot
+  VERSION: ${{ inputs.version || '1.29.10-cce-sber-krt.1' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.4'
+      - uses: docker/setup-buildx-action@v3
+      - name: Test the KRT and Gateway API packages
+        run: go test ./pkg/kube/krt ./pilot/pkg/config/kube/gateway -count=1
+      - name: Build and verify the amd64 image
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^1\.29\.10-cce-sber-krt\.[0-9]+$ ]]
+          context="$RUNNER_TEMP/pilot-context"
+          pilot/docker/cce-sber/build-pilot.sh "$context" "$VERSION" "$GITHUB_SHA"
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg SOURCE_REVISION="$GITHUB_SHA" \
+            -f pilot/docker/cce-sber/Dockerfile -t "istio-pilot:$VERSION" "$context"
+          docker run --rm "istio-pilot:$VERSION" version --remote=false | grep -F "$VERSION"
+      - name: Publish the tested image with an immutable tag
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          YCR_KEY: ${{ secrets.YCR_CNI_SA_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$YCR_KEY" | base64 -d | docker login cr.yandex --username json_key --password-stdin
+          ref="$IMAGE:$VERSION-distroless"
+          if docker buildx imagetools inspect "$ref" > /dev/null 2> "$RUNNER_TEMP/registry-error.txt"; then
+            echo "::error::That image tag already exists"
+            exit 1
+          fi
+          if ! grep -Eiq 'not found|manifest unknown|manifest_unknown' "$RUNNER_TEMP/registry-error.txt"; then
+            cat "$RUNNER_TEMP/registry-error.txt"
+            exit 1
+          fi
+          docker tag "istio-pilot:$VERSION" "$ref"
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
+          printf 'Image for Helm: `%s@%s`\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
