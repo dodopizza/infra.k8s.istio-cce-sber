@@ -61,7 +61,7 @@ jobs:
             echo "::error::That image tag already exists"
             exit 1
           fi
-          if ! grep -Eiq 'not found|manifest unknown|manifest_unknown' "$RUNNER_TEMP/registry-error.txt"; then
+          if ! grep -Eiq 'not found|no such manifest|manifest unknown|manifest_unknown' "$RUNNER_TEMP/registry-error.txt"; then
             cat "$RUNNER_TEMP/registry-error.txt"
             exit 1
           fi
